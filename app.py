@@ -161,10 +161,12 @@ if uploaded_file is not None:
                     img_b64 = base64.b64encode(img_byte_arr.getvalue()).decode("ascii")
                     payload = {
                         "model": "remove-bg",
+                        "public": False,     # 不公開
                         "ephemeral": True,   # 不存進 Leonardo 圖庫
                         "base64": True,      # 直接回傳圖片內容
                         "parameters": {
                             "size": "auto",
+                            "type": "auto",
                             "format": "png",
                             "guidances": {
                                 "image_reference": [
