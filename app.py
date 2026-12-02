@@ -194,12 +194,17 @@ if uploaded_file is not None:
                         body = {"errors": body}
                     elif not isinstance(body, dict):
                         body = {}
+                    # 成功時 Leonardo 會把結果包在 generateSync 裡面，拆開來
+                    if isinstance(body.get("generateSync"), dict):
+                        body = body["generateSync"]
                     if resp.ok and "errors" not in body and body.get("results"):
                         result = body["results"][0]
-                        if "dataB64" in result:
+                        if result.get("dataB64"):
                             out_bytes = base64.b64decode(result["dataB64"])
-                        else:
+                        elif result.get("url"):
                             out_bytes = requests.get(result["url"], timeout=120).content
+                        else:
+                            out_bytes = None
                     else:
                         out_bytes = None
                     if out_bytes:
