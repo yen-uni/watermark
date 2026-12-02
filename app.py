@@ -187,6 +187,11 @@ if uploaded_file is not None:
                         body = resp.json()
                     except ValueError:
                         body = {}
+                    # Leonardo 出錯時有時回傳的是一個清單（list），統一整理成 {"errors": [...]}
+                    if isinstance(body, list):
+                        body = {"errors": body}
+                    elif not isinstance(body, dict):
+                        body = {}
                     if resp.ok and "errors" not in body and body.get("results"):
                         result = body["results"][0]
                         if "dataB64" in result:
@@ -243,11 +248,13 @@ if uploaded_file is not None:
                             )
                     else:
                         st.error(f"❌ 去背 API 錯誤: HTTP {resp.status_code}")
-                        if body.get("errors"):
-                            err = body["errors"][0]
-                            st.error(f"{err.get('extensions', {}).get('code', '')}：{err.get('message', '')}")
-                        else:
-                            st.error(resp.text[:500])
+                        errs = body.get("errors") or []
+                        err = errs[0] if errs else {}
+                        if isinstance(err, dict) and (err.get("message") or err.get("extensions")):
+                            ext = err.get("extensions") or {}
+                            st.error(f"{ext.get('code', '')}：{err.get('message', '')}")
+                        # 一併顯示原始回應，方便判斷問題
+                        st.code(resp.text[:800])
                 except Exception as e:
                     st.error(f"❌ 發生錯誤: {str(e)}")
 # --- 3. 4x6 列印排版區域 ---
