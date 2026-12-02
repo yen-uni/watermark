@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 from PIL import Image, ImageEnhance, ImageDraw
 import io
+import base64
 import numpy as np
 import cv2
 from streamlit_cropper import st_cropper
@@ -18,9 +19,11 @@ if app_password != st.secrets["APP_PASSWORD"]:
 # --- 1. 配置區域 (恢復最安全的 st.secrets 做法) ---
 try:
     # 讓 Streamlit 從雲端安全金庫讀取 Key，程式碼中不再出現明碼
-    REMOVEBG_API_KEY = st.secrets["REMOVEBG_API_KEY"]
+    # remove.bg API 已於 2026-12-01 停止服務，改用 Leonardo.Ai（同一個去背模型）
+    LEONARDO_API_KEY = st.secrets["LEONARDO_API_KEY"]
 except:
-    REMOVEBG_API_KEY = ""
+    LEONARDO_API_KEY = ""
+LEONARDO_URL = "https://cloud.leonardo.ai/api/rest/v2/generationssync"
 TARGET_WIDTH_PX = 413
 TARGET_HEIGHT_PX = 531
 CANVAS_WIDTH = 1800
@@ -148,28 +151,58 @@ if uploaded_file is not None:
     if process_btn:
         st.session_state['final_4x6_image'] = None
         
-        if not REMOVEBG_API_KEY:
-            st.error("❌ 找不到金鑰，請確認 Streamlit Secrets 中設定了 `REMOVEBG_API_KEY`！")
+        if not LEONARDO_API_KEY:
+            st.error("❌ 找不到金鑰，請確認 Streamlit Secrets 中設定了 `LEONARDO_API_KEY`！")
         else:
-            with st.spinner("Remove.bg 正在進行極速去背，請稍候 (約 1-2 秒)..."):
+            with st.spinner("正在進行去背，請稍候 (約 2-5 秒)..."):
                 try:
                     img_byte_arr = io.BytesIO()
                     final_preview.save(img_byte_arr, format='PNG')
-                    img_data = img_byte_arr.getvalue()
-                    response = requests.post(
-                        'https://api.remove.bg/v1.0/removebg',
-                        files={'image_file': img_data},
-                        data={'size': 'preview', 'format': 'png'},
-                        headers={'X-Api-Key': REMOVEBG_API_KEY},
+                    img_b64 = base64.b64encode(img_byte_arr.getvalue()).decode("ascii")
+                    payload = {
+                        "model": "remove-bg",
+                        "ephemeral": True,   # 不存進 Leonardo 圖庫
+                        "base64": True,      # 直接回傳圖片內容
+                        "parameters": {
+                            "size": "auto",
+                            "format": "png",
+                            "guidances": {
+                                "image_reference": [
+                                    {"image": {"type": "BASE64", "data": img_b64}}
+                                ]
+                            },
+                        },
+                    }
+                    resp = requests.post(
+                        LEONARDO_URL,
+                        headers={
+                            "accept": "application/json",
+                            "authorization": f"Bearer {LEONARDO_API_KEY}",
+                            "content-type": "application/json",
+                        },
+                        json=payload,
+                        timeout=120,
                     )
-                    if response.status_code == 200:
-                        transparent_image = Image.open(io.BytesIO(response.content)).convert("RGBA")
+                    try:
+                        body = resp.json()
+                    except ValueError:
+                        body = {}
+                    if resp.ok and "errors" not in body and body.get("results"):
+                        result = body["results"][0]
+                        if "dataB64" in result:
+                            out_bytes = base64.b64decode(result["dataB64"])
+                        else:
+                            out_bytes = requests.get(result["url"], timeout=120).content
+                    else:
+                        out_bytes = None
+                    if out_bytes:
+                        transparent_image = Image.open(io.BytesIO(out_bytes)).convert("RGBA")
                         white_bg = Image.new("RGBA", transparent_image.size, "WHITE")
                         white_bg.paste(transparent_image, (0, 0), transparent_image)
                         final_rgb_image = white_bg.convert("RGB")
                         final_image = final_rgb_image.resize((TARGET_WIDTH_PX, TARGET_HEIGHT_PX), Image.Resampling.LANCZOS)
                         st.session_state['processed_photo'] = final_image
-                        st.success("🎉 單張大頭照極速去背成功！請儲存並繼續下方步驟。")
+                        st.success("🎉 單張大頭照去背成功！請儲存並繼續下方步驟。")
                         
                         st.subheader("✅ 最終成果 (單張 3.5×4.5cm)")
                         col_result1, col_result2 = st.columns([1, 1])
@@ -209,8 +242,12 @@ if uploaded_file is not None:
                                 use_container_width=True
                             )
                     else:
-                        st.error(f"❌ API 錯誤: {response.status_code}")
-                        st.error(response.text)
+                        st.error(f"❌ 去背 API 錯誤: HTTP {resp.status_code}")
+                        if body.get("errors"):
+                            err = body["errors"][0]
+                            st.error(f"{err.get('extensions', {}).get('code', '')}：{err.get('message', '')}")
+                        else:
+                            st.error(resp.text[:500])
                 except Exception as e:
                     st.error(f"❌ 發生錯誤: {str(e)}")
 # --- 3. 4x6 列印排版區域 ---
